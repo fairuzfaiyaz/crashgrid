@@ -6,3 +6,7 @@ description = "A small database built to be crashed at every possible moment"
 publish = false
 
 [dependencies]
+
+# The tests handle hundreds of thousands of pages, which is slow without this.
+[profile.dev]
+opt-level = 1

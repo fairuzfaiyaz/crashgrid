@@ -10,7 +10,7 @@ use crate::disk::Disk;
 use crate::page::{PAGE_SIZE, Page};
 
 const MAGIC: &[u8; 8] = b"CRSHGRID";
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 pub type PageId = u64;
 
@@ -24,6 +24,8 @@ pub enum Error {
     CorruptPage(PageId),
     /// Page 0 is reserved, and pages past the end do not exist.
     NoSuchPage(PageId),
+    /// The page is intact but does not hold a tree node.
+    NotANode(PageId),
 }
 
 impl fmt::Display for Error {
@@ -34,6 +36,7 @@ impl fmt::Display for Error {
             Self::UnsupportedVersion(v) => write!(f, "unsupported file version {v}"),
             Self::CorruptPage(id) => write!(f, "page {id} is corrupt"),
             Self::NoSuchPage(id) => write!(f, "page {id} does not exist"),
+            Self::NotANode(id) => write!(f, "page {id} is not a tree node"),
         }
     }
 }
@@ -64,10 +67,10 @@ impl<D: Disk> Pager<D> {
         Ok(pager)
     }
 
-    /// Adds an empty page at the end and returns its number.
-    pub fn allocate(&mut self) -> Result<PageId> {
+    /// Adds `page` at the end and returns its number.
+    pub fn append(&mut self, page: &Page) -> Result<PageId> {
         let id = self.total_pages()?;
-        self.write_raw(id, &Page::default())?;
+        self.write_raw(id, page)?;
         Ok(id)
     }
 

@@ -3,11 +3,11 @@
 use std::path::Path;
 use std::process::{Command, Output};
 
-fn run(args: &[&str], file: &Path) -> Output {
+fn run(command: &str, file: &Path, rest: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_crashgrid"))
-        .arg(args[0])
+        .arg(command)
         .arg(file)
-        .args(&args[1..])
+        .args(rest)
         .output()
         .unwrap()
 }
@@ -17,13 +17,14 @@ fn data_survives_a_program_restart() {
     let file = Path::new(env!("CARGO_TARGET_TMPDIR")).join("restart.db");
     let _ = std::fs::remove_file(&file);
 
-    assert!(run(&["add", "first"], &file).status.success());
-    assert!(run(&["add", "আমার সোনার বাংলা"], &file).status.success());
+    assert!(run("fill", &file, &["1000"]).status.success());
+    assert!(run("put", &file, &["500", "7"]).status.success());
 
-    let output = run(&["list"], &file);
-    assert!(output.status.success());
-    assert_eq!(
-        String::from_utf8(output.stdout).unwrap(),
-        "page 1: first\npage 2: আমার সোনার বাংলা\n"
-    );
+    assert_eq!(run("get", &file, &["500"]).stdout, b"7\n");
+    assert_eq!(run("get", &file, &["1000"]).stdout, b"1000\n");
+    assert!(!run("get", &file, &["1001"]).status.success());
+
+    let list = String::from_utf8(run("list", &file, &[]).stdout).unwrap();
+    assert_eq!(list.lines().count(), 1000);
+    assert!(list.starts_with("1 = 1\n2 = 2\n"));
 }

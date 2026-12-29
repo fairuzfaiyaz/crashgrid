@@ -1,27 +1,22 @@
-//! Tiny command for trying the page layer by hand: one note per page.
+//! A small command for trying the database by hand. Keys and values are numbers.
 
 use std::process::ExitCode;
 
 use crashgrid::disk::FileDisk;
-use crashgrid::page::{PAYLOAD_SIZE, Page};
-use crashgrid::pager::Pager;
+use crashgrid::tree::Tree;
 
-const USAGE: &str = "usage:\n  crashgrid add <file> <text>\n  crashgrid list <file>";
-
-/// A note is stored as a 2-byte length followed by UTF-8 text.
-const MAX_NOTE: usize = PAYLOAD_SIZE - 2;
+const USAGE: &str = "usage:
+  crashgrid put <file> <key> <value>
+  crashgrid get <file> <key>
+  crashgrid list <file>
+  crashgrid fill <file> <count>    store keys 1 to <count>";
 
 type AnyError = Box<dyn std::error::Error>;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let result = match args.as_slice() {
-        ["add", path, text] => add(path, text),
-        ["list", path] => list(path),
-        _ => Err(USAGE.into()),
-    };
-    match result {
+    match run(&args) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             eprintln!("{error}");
@@ -30,33 +25,45 @@ fn main() -> ExitCode {
     }
 }
 
-fn add(path: &str, text: &str) -> Result<(), AnyError> {
-    if text.len() > MAX_NOTE {
-        return Err(format!("a note can be at most {MAX_NOTE} bytes").into());
+fn run(args: &[&str]) -> Result<(), AnyError> {
+    match args {
+        ["put", path, key, value] => {
+            let (key, value) = (number(key)?, number(value)?);
+            let mut tree = Tree::open(FileDisk::open(path)?)?;
+            tree.put(key, value)?;
+            tree.sync()?;
+            println!("saved");
+        }
+        ["fill", path, count] => {
+            let count = number(count)?;
+            let mut tree = Tree::open(FileDisk::open(path)?)?;
+            for key in 1..=count {
+                tree.put(key, key)?;
+            }
+            tree.sync()?;
+            println!("saved {count} keys, tree height {}", tree.height()?);
+        }
+        ["get", path, key] => match open_existing(path)?.get(number(key)?)? {
+            Some(value) => println!("{value}"),
+            None => return Err("key not found".into()),
+        },
+        ["list", path] => {
+            open_existing(path)?.scan(|key, value| println!("{key} = {value}"))?;
+        }
+        _ => return Err(USAGE.into()),
     }
-    let mut page = Page::default();
-    page.payload_mut()[..2].copy_from_slice(&(text.len() as u16).to_le_bytes());
-    page.payload_mut()[2..2 + text.len()].copy_from_slice(text.as_bytes());
-
-    let mut pager = Pager::open(FileDisk::open(path)?)?;
-    let id = pager.allocate()?;
-    pager.write(id, &page)?;
-    pager.sync()?;
-    println!("saved on page {id}");
     Ok(())
 }
 
-fn list(path: &str) -> Result<(), AnyError> {
+/// Reading should not create a file, so a mistyped name is an error here.
+fn open_existing(path: &str) -> Result<Tree<FileDisk>, AnyError> {
     if !std::path::Path::new(path).exists() {
         return Err(format!("{path} does not exist").into());
     }
-    let mut pager = Pager::open(FileDisk::open(path)?)?;
-    for id in pager.page_ids()? {
-        let page = pager.read(id)?;
-        let payload = page.payload();
-        let length = usize::from(u16::from_le_bytes([payload[0], payload[1]]));
-        let text = payload.get(2..2 + length).ok_or("bad note length")?;
-        println!("page {id}: {}", std::str::from_utf8(text)?);
-    }
-    Ok(())
+    Ok(Tree::open(FileDisk::open(path)?)?)
+}
+
+fn number(text: &str) -> Result<u64, AnyError> {
+    text.parse()
+        .map_err(|_| format!("{text:?} is not a whole number from 0 to {}", u64::MAX).into())
 }

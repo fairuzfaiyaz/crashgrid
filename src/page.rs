@@ -51,22 +51,34 @@ impl Page {
     }
 }
 
-/// CRC-32 (the one used by zip and PNG), one bit at a time.
-/// Slow but short. A lookup table would make it faster.
+/// CRC-32 (the one used by zip and PNG), one byte at a time.
 fn crc32(data: &[u8]) -> u32 {
-    let mut crc = u32::MAX;
-    for &byte in data {
-        crc ^= u32::from(byte);
-        for _ in 0..8 {
-            let lowest_bit_set = crc & 1 == 1;
-            crc >>= 1;
-            if lowest_bit_set {
-                crc ^= 0xEDB8_8320;
-            }
-        }
-    }
+    let crc = data.iter().fold(u32::MAX, |crc, &byte| {
+        CRC_TABLE[usize::from(crc as u8 ^ byte)] ^ (crc >> 8)
+    });
     !crc
 }
+
+/// The effect of each possible byte on the checksum, worked out at compile time.
+static CRC_TABLE: [u32; 256] = {
+    let mut table = [0; 256];
+    let mut byte = 0;
+    while byte < 256 {
+        let mut crc = byte as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            crc = if crc & 1 == 1 {
+                (crc >> 1) ^ 0xEDB8_8320
+            } else {
+                crc >> 1
+            };
+            bit += 1;
+        }
+        table[byte] = crc;
+        byte += 1;
+    }
+    table
+};
 
 #[cfg(test)]
 mod tests {

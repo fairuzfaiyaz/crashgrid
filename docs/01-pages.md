@@ -22,6 +22,5 @@ A counter would be a second thing to update on every new page, and a crash betwe
 ## Break it on purpose
 
 1. In `Page::from_bytes`, remove the checksum test. Which tests fail?
-2. Run `add` twice, change one byte of the second page in a hex editor, then run `list`.
-3. Add a `crashgrid count <file>` command that prints the number of data pages.
-4. Make `crc32` faster with a 256-entry lookup table. The existing test tells you if it is still correct.
+2. Run `cargo run -- put test.db 1 10`, change one byte near the end of the file in a hex editor, then run `cargo run -- list test.db`.
+3. Add a `crashgrid pages <file>` command that prints the number of data pages.

@@ -12,8 +12,7 @@ fn page_with(byte: u8) -> Page {
 fn sample() -> MemDisk {
     let mut pager = Pager::open(MemDisk::default()).unwrap();
     for byte in 1..=3 {
-        let id = pager.allocate().unwrap();
-        pager.write(id, &page_with(byte)).unwrap();
+        pager.append(&page_with(byte)).unwrap();
     }
     pager.into_disk()
 }
@@ -46,8 +45,8 @@ fn an_unfinished_page_at_the_end_is_ignored_and_reused() {
 
     let mut pager = Pager::open(disk).unwrap();
     assert_eq!(pager.page_ids().unwrap(), 1..4);
-    assert_eq!(pager.allocate().unwrap(), 4);
-    assert_eq!(pager.read(4).unwrap(), Page::default());
+    assert_eq!(pager.append(&page_with(4)).unwrap(), 4);
+    assert_eq!(pager.read(4).unwrap(), page_with(4));
 }
 
 #[test]
