@@ -5,6 +5,8 @@
 //!      | CRC-32 | payload (4092 bytes)            |
 //! ```
 
+use crate::checksum::crc32;
+
 pub const PAGE_SIZE: usize = 4096;
 const CHECKSUM_SIZE: usize = 4;
 pub const PAYLOAD_SIZE: usize = PAGE_SIZE - CHECKSUM_SIZE;
@@ -51,43 +53,9 @@ impl Page {
     }
 }
 
-/// CRC-32 (the one used by zip and PNG), one byte at a time.
-fn crc32(data: &[u8]) -> u32 {
-    let crc = data.iter().fold(u32::MAX, |crc, &byte| {
-        CRC_TABLE[usize::from(crc as u8 ^ byte)] ^ (crc >> 8)
-    });
-    !crc
-}
-
-/// The effect of each possible byte on the checksum, worked out at compile time.
-static CRC_TABLE: [u32; 256] = {
-    let mut table = [0; 256];
-    let mut byte = 0;
-    while byte < 256 {
-        let mut crc = byte as u32;
-        let mut bit = 0;
-        while bit < 8 {
-            crc = if crc & 1 == 1 {
-                (crc >> 1) ^ 0xEDB8_8320
-            } else {
-                crc >> 1
-            };
-            bit += 1;
-        }
-        table[byte] = crc;
-        byte += 1;
-    }
-    table
-};
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn crc32_matches_the_published_check_value() {
-        assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
-    }
 
     #[test]
     fn page_survives_a_round_trip() {

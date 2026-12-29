@@ -7,7 +7,7 @@ use crashgrid::pager::{Error, Pager};
 use crashgrid::tree::Tree;
 
 fn new_tree() -> Tree<MemDisk> {
-    Tree::open(MemDisk::default()).unwrap()
+    Tree::open(MemDisk::default(), MemDisk::default()).unwrap()
 }
 
 fn all_entries(tree: &mut Tree<MemDisk>) -> Vec<(u64, u64)> {
@@ -45,7 +45,9 @@ fn a_hundred_thousand_random_keys_all_come_back_after_reopening() {
         expected.insert(key, !key);
     }
 
-    let mut tree = Tree::open(tree.into_disk()).unwrap();
+    tree.commit().unwrap();
+    let (disk, log) = tree.into_disks();
+    let mut tree = Tree::open(disk, log).unwrap();
     for (&key, &value) in &expected {
         assert_eq!(tree.get(key).unwrap(), Some(value), "key {key}");
         let next = key.wrapping_add(1);
@@ -105,13 +107,16 @@ fn the_smallest_and_largest_keys_work() {
 fn damage_is_reported_instead_of_wrong_answers() {
     let mut tree = new_tree();
     tree.put(1, 10).unwrap();
-    let mut disk = tree.into_disk();
+    tree.commit().unwrap();
+    let (mut disk, log) = tree.into_disks();
     disk.bytes[PAGE_SIZE + 100] ^= 1;
-    let mut tree = Tree::open(disk).unwrap();
+    let mut tree = Tree::open(disk, log).unwrap();
     assert!(matches!(tree.get(1), Err(Error::CorruptPage(1))));
 
-    let mut pager = Pager::open(MemDisk::default()).unwrap();
-    pager.append(&Page::default()).unwrap();
-    let mut tree = Tree::open(pager.into_disk()).unwrap();
+    let mut pager = Pager::open(MemDisk::default(), MemDisk::default()).unwrap();
+    pager.append(&Page::default());
+    pager.commit().unwrap();
+    let (disk, log) = pager.into_disks();
+    let mut tree = Tree::open(disk, log).unwrap();
     assert!(matches!(tree.get(1), Err(Error::NotANode(1))));
 }

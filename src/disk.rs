@@ -1,7 +1,7 @@
 //! Raw storage. Everything above this file reaches storage through [`Disk`],
 //! so a later "loses power" disk can replace the real one without other changes.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
@@ -16,26 +16,64 @@ pub trait Disk {
     /// Asks the operating system to put earlier writes on stable storage.
     fn sync(&mut self) -> io::Result<()>;
 
+    /// Cuts the disk down, or grows it with zeros, to `size` bytes.
+    fn resize(&mut self, size: u64) -> io::Result<()>;
+
     /// Size in bytes.
     fn size(&self) -> io::Result<u64>;
 }
 
-/// A disk backed by a real file.
+/// A disk backed by a real file, locked so that only one program uses it.
 pub struct FileDisk {
     file: File,
 }
 
 impl FileDisk {
     /// Opens `path`, creating it if missing. Existing data is kept.
+    /// Fails if the file is already open here or in another program.
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
+        let path = path.as_ref();
+        let is_new = !path.exists();
         let file = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
             .open(path)?;
+        file.try_lock().map_err(|error| match error {
+            TryLockError::WouldBlock => io::Error::new(
+                io::ErrorKind::ResourceBusy,
+                "it is already in use, perhaps by another program",
+            ),
+            TryLockError::Error(error) => error,
+        })?;
+        if is_new {
+            sync_folder_of(path)?;
+        }
         Ok(Self { file })
     }
+}
+
+impl Drop for FileDisk {
+    fn drop(&mut self) {
+        // Closing the file also unlocks it, but not always immediately.
+        let _ = self.file.unlock();
+    }
+}
+
+/// On Unix, a new file can disappear in a power cut until its folder is synced.
+#[cfg(unix)]
+fn sync_folder_of(path: &Path) -> io::Result<()> {
+    let folder = match path.parent() {
+        Some(folder) if folder != Path::new("") => folder,
+        _ => Path::new("."),
+    };
+    File::open(folder)?.sync_all()
+}
+
+#[cfg(not(unix))]
+fn sync_folder_of(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 impl Disk for FileDisk {
@@ -51,6 +89,10 @@ impl Disk for FileDisk {
 
     fn sync(&mut self) -> io::Result<()> {
         self.file.sync_all()
+    }
+
+    fn resize(&mut self, size: u64) -> io::Result<()> {
+        self.file.set_len(size)
     }
 
     fn size(&self) -> io::Result<u64> {
@@ -88,6 +130,11 @@ impl Disk for MemDisk {
     }
 
     fn sync(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+
+    fn resize(&mut self, size: u64) -> io::Result<()> {
+        self.bytes.resize(to_index(size)?, 0);
         Ok(())
     }
 

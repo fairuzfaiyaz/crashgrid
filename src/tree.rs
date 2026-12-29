@@ -4,8 +4,8 @@
 //! pages and page 1 becomes their parent, so nothing has to record where the
 //! root is.
 //!
-//! A split changes several pages. A crash in between can lose data until
-//! step 3 adds a write-ahead log.
+//! A split changes several pages. They all belong to the same commit, so a
+//! crash can never leave the tree half split.
 
 use crate::disk::Disk;
 use crate::node::{Kind, Node};
@@ -19,10 +19,11 @@ pub struct Tree<D: Disk> {
 
 impl<D: Disk> Tree<D> {
     /// Opens the tree on `disk`, creating an empty one on an empty disk.
-    pub fn open(disk: D) -> Result<Self> {
-        let mut pager = Pager::open(disk)?;
-        if pager.page_ids()?.is_empty() {
-            pager.append(Node::new(Kind::Leaf).page())?;
+    /// `log` keeps each commit safe while it is being written.
+    pub fn open(disk: D, log: D) -> Result<Self> {
+        let mut pager = Pager::open(disk, log)?;
+        if pager.page_ids().is_empty() {
+            pager.append(Node::new(Kind::Leaf).page());
         }
         Ok(Self { pager })
     }
@@ -36,12 +37,12 @@ impl<D: Disk> Tree<D> {
     }
 
     /// Stores `value` under `key`, replacing any earlier value.
-    /// Call [`Tree::sync`] to make it durable.
+    /// The change is lost unless [`Tree::commit`] is called.
     pub fn put(&mut self, key: u64, value: u64) -> Result<()> {
         if let Some((upper_key, upper_id)) = self.put_below(ROOT, key, value)? {
             // The root was split, so the tree grows by one level.
             let lower = self.load(ROOT)?;
-            let lower_id = self.pager.append(lower.page())?;
+            let lower_id = self.pager.append(lower.page());
             let mut root = Node::new(Kind::Inner);
             // The first child covers everything from the smallest possible key.
             for (key, child) in [(u64::MIN, lower_id), (upper_key, upper_id)] {
@@ -81,12 +82,15 @@ impl<D: Disk> Tree<D> {
         Ok(height)
     }
 
-    pub fn sync(&mut self) -> Result<()> {
-        self.pager.sync()
+    /// Makes every `put` since the last commit durable: all of them, or none if
+    /// a crash comes first.
+    pub fn commit(&mut self) -> Result<()> {
+        self.pager.commit()
     }
 
-    pub fn into_disk(self) -> D {
-        self.pager.into_disk()
+    /// Gives back the disk and the log. Uncommitted changes are lost.
+    pub fn into_disks(self) -> (D, D) {
+        self.pager.into_disks()
     }
 
     /// Inserts into the part of the tree under page `id`.
@@ -116,7 +120,7 @@ impl<D: Disk> Tree<D> {
             &mut upper
         };
         half.insert(key, number).expect("a split node has room");
-        let upper_id = self.pager.append(upper.page())?;
+        let upper_id = self.pager.append(upper.page());
         self.pager.write(id, node.page())?;
         Ok(Some((upper_key, upper_id)))
     }

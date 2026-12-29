@@ -40,7 +40,7 @@ Otherwise the file would have to record where the root is, which is one more wri
 Every split leaves behind a half-full leaf that never receives another key, so the file is about twice as big as it needs to be. Real databases treat this case specially.
 
 **What goes wrong if the program dies in the middle of a split?**
-A split writes the new page, the old page and the parent. If only the first two are written, the parent does not know about the new page, and its keys cannot be found. Step 3 fixes this.
+A split writes the new page, the old page and the parent. If only the first two are written, the parent does not know about the new page, and its keys cannot be found. [Step 3](03-log.md) prevents this by saving all the pages of a change together.
 
 **What is missing compared with a real B+ tree?**
 Deleting keys, text keys and values, and links between neighbouring leaves for faster scans.
@@ -48,5 +48,4 @@ Deleting keys, text keys and values, and links between neighbouring leaves for f
 ## Break it on purpose
 
 1. In `split`, change `len / 2` to `len / 4`. Do the tests still pass? What gets worse?
-2. In `put_below`, swap the last two writes, `append` and `write`. The tests still pass. Which crash is now worse?
-3. Add a `crashgrid height <file>` command. How many keys does `fill` need to reach height 3?
+2. Add a `crashgrid height <file>` command. How many keys does `fill` need to reach height 3?

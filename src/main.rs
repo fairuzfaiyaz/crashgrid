@@ -29,18 +29,18 @@ fn run(args: &[&str]) -> Result<(), AnyError> {
     match args {
         ["put", path, key, value] => {
             let (key, value) = (number(key)?, number(value)?);
-            let mut tree = Tree::open(FileDisk::open(path)?)?;
+            let mut tree = open(path)?;
             tree.put(key, value)?;
-            tree.sync()?;
+            tree.commit()?;
             println!("saved");
         }
         ["fill", path, count] => {
             let count = number(count)?;
-            let mut tree = Tree::open(FileDisk::open(path)?)?;
+            let mut tree = open(path)?;
             for key in 1..=count {
                 tree.put(key, key)?;
             }
-            tree.sync()?;
+            tree.commit()?;
             println!("saved {count} keys, tree height {}", tree.height()?);
         }
         ["get", path, key] => match open_existing(path)?.get(number(key)?)? {
@@ -60,7 +60,13 @@ fn open_existing(path: &str) -> Result<Tree<FileDisk>, AnyError> {
     if !std::path::Path::new(path).exists() {
         return Err(format!("{path} does not exist").into());
     }
-    Ok(Tree::open(FileDisk::open(path)?)?)
+    open(path)
+}
+
+fn open(path: &str) -> Result<Tree<FileDisk>, AnyError> {
+    let disk = FileDisk::open(path).map_err(|error| format!("cannot open {path}: {error}"))?;
+    let log = FileDisk::open(format!("{path}-wal"))?;
+    Ok(Tree::open(disk, log)?)
 }
 
 fn number(text: &str) -> Result<u64, AnyError> {
