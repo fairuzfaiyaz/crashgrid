@@ -1,0 +1,8 @@
+[package]
+name = "crashgrid"
+version = "0.1.0"
+edition = "2024"
+description = "A small database built to be crashed at every possible moment"
+publish = false
+
+[dependencies]
