@@ -2,19 +2,39 @@
 
 A small database, written from scratch in Rust, that is built to be crashed at every possible moment.
 
-The goal: record every disk write a workload makes, cut the power after each one (and halfway through it), run recovery, and check that no committed data was lost. The results appear as a grid. Green means the data survived, red means it was lost, and clicking a red square shows which page broke. Safety rules can be switched off to see why databases need them.
+It runs a script once and remembers every change made to the disk. Then, for every moment in between, it asks: if the power had failed here, would the data still be right? Safety rules can be switched off to see why databases need them.
 
-**Status: step 3 of 5.** The database stores and finds keys, and a crash leaves either all of a commit or none of it. The tests cut a commit off at every write, in order. Real disks can also reorder writes that are not synced yet, which step 4 will test.
+![The crash grid with the log sync switched off. Red squares are crashes that lost data.](docs/window.png)
 
-## Roadmap
+With all safety rules on, every simulated crash of the example script is survived. In the picture, the database does not wait for its log to be synced, and 52 of 408 crashes lose data.
 
-- [x] **1. Pages:** 4 KB pages with checksums in a file
-- [x] **2. B+ tree:** insert, search and splits
-- [x] **3. Write-ahead log:** commit and recovery
-- [ ] **4. Crash testing:** a fake disk that loses power at every write
-- [ ] **5. Window:** the tree, the pages and the crash grid, live
+## See it
 
-## Try it
+```sh
+cargo run -- window
+```
+
+This opens a page in your browser, served by the program itself. Switch off a safety rule, pick a red square and read what went wrong. The same test also runs in the terminal:
+
+```sh
+cargo run -- crash
+cargo run -- crash --without sync-log
+```
+
+## What it is made of
+
+- 4 KB pages with checksums
+- a B+ tree with splits
+- a write-ahead log, with commits that are all or nothing
+- a pretend disk that can lose, reorder and cut off any write that is not synced yet
+- no dependencies outside the Rust standard library
+
+## What it does not do
+
+- Delete keys, store text, or let several programs use one database at once.
+- Test every combination of lost writes. Every moment is tested, each with 12 possibilities for what had reached the disk. That can prove a bug exists, but not that there is none.
+
+## Use the database
 
 ```sh
 cargo run -- put test.db 7 700
@@ -44,6 +64,11 @@ cargo test
 | `src/checksum.rs` | CRC-32 |
 | `src/node.rs` | One tree node: sorted entries in a page |
 | `src/tree.rs` | The B+ tree: get, put, splits and scan |
+| `src/sim.rs` | The pretend computer whose power can fail |
+| `src/crash.rs` | Tests a script at every moment |
+| `src/rules.rs` | The safety rules that can be switched off |
+| `src/script.rs` | Reads scripts |
+| `src/window.rs`, `src/window.html` | The page in the browser |
 | `src/main.rs` | A small command for trying it by hand |
 
-New to the code? Start with [pages](docs/01-pages.md), then [the tree](docs/02-tree.md) and [crash recovery](docs/03-log.md).
+New to the code? Start with [pages](docs/01-pages.md), then [the tree](docs/02-tree.md), [crash recovery](docs/03-log.md), [the crash tester](docs/04-crash-tester.md) and [the window](docs/05-window.md).

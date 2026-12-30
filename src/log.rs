@@ -118,6 +118,12 @@ impl<D: Disk> Log<D> {
     }
 }
 
+/// The page number in a piece of data that [`Log::write`] wrote, if it is a page.
+pub fn page_id_of_record(data: &[u8]) -> Option<PageId> {
+    let id = data.first_chunk::<8>()?;
+    (data.len() as u64 == RECORD_SIZE).then(|| u64::from_le_bytes(*id))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

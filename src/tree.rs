@@ -75,8 +75,9 @@ impl<D: Disk> Tree<D> {
         // Pages still to visit. The next one is at the end.
         let mut waiting = vec![(ROOT, 0)];
         while let Some((id, level)) = waiting.pop() {
-            unvisited = unvisited.checked_sub(1).ok_or(Error::Loop)?;
+            // Load first: a missing page is a clearer error than a loop.
             let node = self.load(id)?;
+            unvisited = unvisited.checked_sub(1).ok_or(Error::Loop)?;
             visit(id, level, &node);
             if node.kind() == Kind::Inner {
                 let first = waiting.len();

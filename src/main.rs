@@ -1,6 +1,7 @@
 //! A small command for trying the database by hand. Keys and values are numbers.
 
-use std::process::ExitCode;
+use std::net::TcpListener;
+use std::process::{Command, ExitCode, Stdio};
 
 use crashgrid::crash::{Failure, Recording, Verdict};
 use crashgrid::disk::FileDisk;
@@ -17,7 +18,8 @@ const USAGE: &str = "usage:
   crashgrid crash [<script>] [--without <rule>]...
       Tests a script with the power failing at every moment. Uses a built-in
       script if none is given. Rules: write-log, sync-log, check-log,
-      sync-database";
+      sync-database
+  crashgrid window                 open the crash tester in your browser";
 
 type AnyError = Box<dyn std::error::Error>;
 
@@ -58,10 +60,36 @@ fn run(args: &[&str]) -> Result<(), AnyError> {
         ["list", path] => {
             open_existing(path)?.scan(|key, value| println!("{key} = {value}"))?;
         }
+        ["window"] => window()?,
         ["crash", options @ ..] => return crash(options),
         _ => return Err(USAGE.into()),
     }
     Ok(())
+}
+
+fn window() -> std::io::Result<()> {
+    let listener = TcpListener::bind("127.0.0.1:0")?;
+    let url = format!("http://{}", listener.local_addr()?);
+    println!("crashgrid is open at {url}");
+    println!("Press Ctrl+C to stop it.");
+    open_browser(&url);
+    crashgrid::window::serve(&listener)
+}
+
+/// If this does not work, the address is still on the screen.
+fn open_browser(url: &str) {
+    let (program, args): (_, &[&str]) = if cfg!(windows) {
+        ("cmd", &["/C", "start", url])
+    } else if cfg!(target_os = "macos") {
+        ("open", &[url])
+    } else {
+        ("xdg-open", &[url])
+    };
+    let _ = Command::new(program)
+        .args(args)
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn();
 }
 
 fn crash(mut options: &[&str]) -> Result<(), AnyError> {

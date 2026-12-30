@@ -185,6 +185,24 @@ impl Outcome {
         }
     }
 
+    pub fn explain(self) -> &'static str {
+        match self {
+            Self::AllArrived => "Every change had reached the disk.",
+            Self::NoneArrived => "Every change that was not synced was lost.",
+            Self::OnlyDatabase => {
+                "Unsynced changes to the database arrived, those to the log were lost."
+            }
+            Self::OnlyLog => {
+                "Unsynced changes to the log arrived, those to the database were lost."
+            }
+            Self::NewestHalfWritten => "The newest unsynced change was cut off halfway.",
+            Self::NewestLost => "The newest unsynced change was lost, the others arrived.",
+            Self::OnlyNewest => "Only the newest unsynced change arrived.",
+            Self::EveryOther => "Every second unsynced change was lost.",
+            Self::Random(_) => "Random pieces of the unsynced changes were lost.",
+        }
+    }
+
     /// Whether piece `piece` of unsynced change `index` (of `total`) arrived.
     fn arrived(self, file: File, index: usize, total: usize, piece: usize, pieces: usize) -> bool {
         let newest = index + 1 == total;

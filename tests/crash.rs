@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
-use crashgrid::crash::{Recording, Verdict};
+use crashgrid::crash::{PageState, Recording, Verdict};
 use crashgrid::disk::{FileDisk, MemDisk};
 use crashgrid::log::Log;
 use crashgrid::page::Page;
@@ -89,6 +89,28 @@ fn inspecting_a_square_agrees_with_the_grid() {
             assert_eq!(recording.inspect(event, outcome).verdict, *verdict);
         }
     }
+}
+
+#[test]
+fn a_square_shows_which_pages_are_missing() {
+    let mut rules = Rules::default();
+    rules.switch_off("sync-log");
+    let script = script::parse(script::EXAMPLE).unwrap();
+    let recording = Recording::new(&script, rules, |_, _| Ok(())).unwrap();
+    // Commit 2 has written pages 1 to 3 of its 5, and its log was lost.
+    let crash = recording.inspect(17, Outcome::OnlyDatabase);
+    let Verdict::Failed(failure) = crash.verdict else {
+        panic!("this crash should lose data");
+    };
+    assert!(
+        failure
+            .problem
+            .to_string()
+            .contains("page 4 does not exist")
+    );
+    use PageState::{Fine, Missing, New};
+    let expected = [Fine, New, New, New, Missing, Missing];
+    assert_eq!(crash.pages_after_recovery, expected);
 }
 
 /// Opens the database normally and returns its keys.

@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>crashgrid</title>
+<link rel="icon" href="data:,">
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #f4f5f2; --panel: #fff; --ink: #1d2421; --soft: #5a655f; --line: #d5dad6;
+  --ok: #8fc7a6; --ok-hover: #67ad84; --bad: #c8321f; --on-bad: #fff;
+  --log: #c98a12; --db: #2f6db3; --focus: #1d2421;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #141816; --panel: #1c211f; --ink: #e6ebe8; --soft: #9daaa3; --line: #353d39;
+    --ok: #2f6e4b; --ok-hover: #43916a; --bad: #f0614c; --on-bad: #1a0a07;
+    --log: #dba136; --db: #6ea6e6; --focus: #fff;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; }
+h1, h2, p, fieldset { margin: 0; padding: 0; border: 0; }
+h1 { font-size: 18px; }
+h2 { font-size: 15px; }
+code, textarea, .mono { font-family: ui-monospace, "Cascadia Mono", Consolas, monospace; font-size: 13px; }
+.soft { color: var(--soft); }
+header { display: flex; flex-wrap: wrap; gap: 4px 20px; align-items: baseline; padding: 14px 20px; border-bottom: 1px solid var(--line); }
+#summary { font-weight: 600; }
+#summary.bad { color: var(--bad); }
+main { display: grid; grid-template-columns: 290px minmax(0, 1fr); }
+aside { padding: 18px 20px; border-right: 1px solid var(--line); display: grid; gap: 22px; align-content: start; }
+aside > *, .part { display: grid; gap: 8px; }
+textarea { width: 100%; height: 190px; resize: vertical; padding: 10px; line-height: 1.6; color: inherit; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
+#error { color: var(--bad); min-height: 1.5em; }
+.rule { display: grid; grid-template-columns: auto 1fr; gap: 0 8px; align-items: baseline; cursor: pointer; }
+.rule small { grid-column: 2; color: var(--soft); font-size: 13px; line-height: 1.4; }
+.content { min-width: 0; }
+.part { padding: 18px 20px; border-bottom: 1px solid var(--line); }
+.scroll { overflow-x: auto; padding: 4px 0 8px; }
+
+#grid { display: grid; gap: 2px; width: max-content; padding: 2px; }
+#grid .name { position: sticky; left: 0; z-index: 1; background: var(--bg); padding-right: 10px; text-align: right; font-size: 13px; line-height: 17px; color: var(--soft); white-space: nowrap; }
+.commit { font-size: 12px; line-height: 16px; color: var(--soft); border-bottom: 2px solid var(--line); white-space: nowrap; overflow: hidden; padding-left: 2px; }
+.event { height: 12px; }
+.log { background: var(--log); } .database { background: var(--db); }
+.log-sync { border: 3px solid var(--log); } .database-sync { border: 3px solid var(--db); }
+.clear { border-bottom: 3px solid var(--log); }
+.square { width: 17px; height: 17px; padding: 0; border: 0; border-radius: 2px; background: var(--ok); color: var(--on-bad); font: 700 13px/17px system-ui, sans-serif; cursor: pointer; }
+.square:hover { background: var(--ok-hover); }
+.square.bad { background: var(--bad); }
+.square[aria-pressed=true] { outline: 2px solid var(--focus); outline-offset: 1px; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.key { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; color: var(--soft); }
+.key span { display: inline-flex; align-items: center; gap: 6px; }
+.key i { width: 14px; height: 12px; }
+
+#story { display: grid; gap: 10px; max-width: 75ch; }
+#story .result { font-weight: 600; }
+#story .result.bad { color: var(--bad); }
+.pages { display: flex; flex-wrap: wrap; gap: 4px; }
+.page { min-width: 74px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 3px; background: var(--panel); font-size: 13px; line-height: 1.35; }
+.page b { display: block; font-weight: 600; }
+.page.old { border-left: 5px solid var(--log); } .page.new { border-left: 5px solid var(--db); }
+.page.damaged, .page.missing, .page.wrong { border-color: var(--bad); color: var(--bad); }
+
+.step { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.step input { width: min(340px, 100%); accent-color: var(--ink); }
+.level { display: flex; gap: 6px; justify-content: safe center; min-width: max-content; }
+#tree { display: grid; gap: 34px; position: relative; min-width: max-content; }
+#tree svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+#tree path { fill: none; stroke: var(--soft); opacity: .55; }
+.node { width: 118px; padding: 5px 8px 7px; background: var(--panel); border: 1px solid var(--line); border-radius: 3px; font-size: 13px; line-height: 1.35; }
+.node.changed { border: 1px dashed var(--ink); }
+.node b { font-weight: 600; }
+.bar { height: 4px; margin-top: 4px; background: var(--line); }
+.bar i { display: block; height: 100%; background: var(--db); }
+.busy #grid, .busy #tree { opacity: .45; }
+@media (max-width: 800px) {
+  main { grid-template-columns: minmax(0, 1fr); }
+  aside { border-right: 0; border-bottom: 1px solid var(--line); }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>crashgrid</h1>
+  <p id="summary" role="status">Testing…</p>
+</header>
+<main>
+  <aside>
+    <div>
+      <h2><label for="script">Script</label></h2>
+      <textarea id="script" spellcheck="false" aria-describedby="help error"></textarea>
+      <p id="error" role="alert"></p>
+      <p id="help" class="soft"><code>put 5 500</code> stores one key.<br><code>fill 1 300</code> stores keys 1 to 300.<br><code>fill 1 300 9</code> also adds 9 to each value.<br><code>commit</code> makes it permanent.</p>
+    </div>
+    <fieldset id="rules">
+      <legend><h2>Safety rules</h2></legend>
+      <label class="rule"><input type="checkbox" checked value="write-log"> Use a log
+        <small>Copy changed pages to a log first.</small></label>
+      <label class="rule"><input type="checkbox" checked value="sync-log"> Sync the log
+        <small>Wait for it before touching the database.</small></label>
+      <label class="rule"><input type="checkbox" checked value="check-log"> Check the log
+        <small>Ignore it if its checksums are wrong.</small></label>
+      <label class="rule"><input type="checkbox" checked value="sync-database"> Sync the database
+        <small>Wait for it before emptying the log.</small></label>
+    </fieldset>
+  </aside>
+  <div class="content">
+    <section class="part" aria-labelledby="grid-title">
+      <h2 id="grid-title">Every moment the power could fail</h2>
+      <p class="soft">Time runs left to right. Each row is one possibility for which unsynced changes had reached the disk. Pick a square to look closer.</p>
+      <div class="scroll"><div id="grid"></div></div>
+      <p class="key">
+        <span><i class="log"></i>log write</span><span><i class="log-sync"></i>log sync</span>
+        <span><i class="database"></i>database write</span><span><i class="database-sync"></i>database sync</span>
+        <span><i class="clear"></i>log emptied</span>
+      </p>
+    </section>
+    <section class="part" aria-labelledby="story-title">
+      <h2 id="story-title">This crash</h2>
+      <div id="story" aria-live="polite"></div>
+    </section>
+    <section class="part" aria-labelledby="tree-title">
+      <h2 id="tree-title">The tree</h2>
+      <div class="step">
+        <input id="step" type="range" min="0" value="0" aria-label="Command to show the tree after">
+        <span id="step-name"></span>
+      </div>
+      <p class="soft">Each box is one page. The bar shows how full it is, out of 255 entries. A dashed box is only in memory until the next commit.</p>
+      <div class="scroll"><div id="tree"></div></div>
+    </section>
+  </div>
+</main>
+<script>
+const EXAMPLE = "fill 1 200\ncommit\nfill 201 600\ncommit\nfill 1 600 1000\ncommit\n";
+const $ = id => document.getElementById(id);
+const script = $("script"), step = $("step");
+let data = null, picked = null, runs = 0, looks = 0, timer;
+
+/** Makes an element. Text is always set as text, never as HTML. */
+function make(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+async function ask(path, extra = {}) {
+  const query = new URLSearchParams(extra);
+  for (const box of document.querySelectorAll("#rules input:not(:checked)")) query.append("without", box.value);
+  const response = await fetch(`${path}?${query}`, { method: "POST", body: script.value });
+  if (!response.ok) throw new Error(await response.text());
+  return response.json();
+}
+
+async function run() {
+  const mine = ++runs;
+  document.body.classList.add("busy");
+  let answer;
+  try {
+    answer = await ask("/run");
+  } catch {
+    answer = { error: "No answer. Is crashgrid still running in the terminal?" };
+  }
+  if (mine !== runs) return; // The script changed in the meantime.
+  document.body.classList.remove("busy");
+  $("error").textContent = answer.error ?? "";
+  if (answer.error) return;
+
+  const wasLast = !data || +step.value >= data.steps.length - 1;
+  data = answer;
+  showSummary();
+  showGrid();
+  step.max = Math.max(0, data.steps.length - 1);
+  if (wasLast) step.value = step.max;
+  showTree();
+  look(...bestSquare());
+}
+
+function showSummary() {
+  const squares = data.grid.flat();
+  const failed = squares.filter(Boolean).length;
+  $("summary").classList.toggle("bad", failed > 0);
+  $("summary").textContent = failed
+    ? `${failed} of ${squares.length} crashes lost data`
+    : squares.length ? `All ${squares.length} crashes survived` : "Nothing to test yet";
+}
+
+function showGrid() {
+  const grid = $("grid"), parts = [];
+  const place = (element, row, column) => {
+    element.style.gridArea = `${row} / ${column}`;
+    parts.push(element);
+    return element;
+  };
+  let start = 0;
+  data.commits.forEach((end, index) => {
+    if (end > start) {
+      const label = place(make("div", "commit", end - start > 4 ? `commit ${index + 1}` : index + 1), 1, start + 2);
+      label.style.gridColumnEnd = end + 2;
+    }
+    start = end;
+  });
+  data.events.forEach((event, column) => {
+    place(make("div", `event ${event.kind}`), 2, column + 2).title = event.text;
+  });
+  data.outcomes.forEach((name, row) => {
+    place(make("div", "name", name), row + 3, 1);
+    data.events.forEach((event, column) => {
+      const bad = data.grid[column][row];
+      const square = place(make("button", bad ? "square bad" : "square", bad ? "×" : ""), row + 3, column + 2);
+      square.dataset.at = `${column},${row}`;
+      square.tabIndex = -1;
+      square.setAttribute("aria-label", `${event.text}, ${name}: ${bad ? "data lost" : "survived"}`);
+    });
+  });
+  grid.replaceChildren(...parts);
+}
+
+/** Keeps the picked square if it still exists, but moves to a failure if there is one. */
+function bestSquare() {
+  const isBad = ([column, row]) => data.grid[column]?.[row];
+  const exists = picked && data.grid[picked[0]];
+  if (exists && isBad(picked)) return picked;
+  for (let column = 0; column < data.grid.length; column++) {
+    const row = data.grid[column].indexOf(1);
+    if (row >= 0) return [column, row];
+  }
+  return exists ? picked : [Math.min(4, data.grid.length - 1), 0];
+}
+
+async function look(column, row, focus = false) {
+  if (column < 0) {
+    $("story").replaceChildren(make("p", "soft", "Nothing has been written yet. Add a commit to the script."));
+    return;
+  }
+  picked = [column, row];
+  for (const square of document.querySelectorAll(".square[aria-pressed]")) {
+    square.removeAttribute("aria-pressed");
+    square.tabIndex = -1;
+  }
+  const square = document.querySelector(`[data-at="${column},${row}"]`);
+  square.setAttribute("aria-pressed", "true");
+  square.tabIndex = 0;
+  if (focus) square.focus();
+
+  const mine = ++looks;
+  let crash;
+  try {
+    crash = await ask("/inspect", { event: column, outcome: row });
+  } catch {
+    return;
+  }
+  if (mine === looks && !crash.error) showStory(crash);
+}
+
+function showStory(crash) {
+  const parts = [
+    make("p", crash.survived ? "result" : "result bad", crash.result),
+    make("p", "", `${crash.happened}, then the power failed. ${crash.arrived} ${crash.log}`),
+    make("p", "", crash.should),
+  ];
+  if (crash.again) parts.push(make("p", "", crash.again));
+  const strip = (title, pages) => {
+    const row = make("div", "pages");
+    pages.forEach((state, id) => {
+      const page = make("div", `page ${state}`);
+      page.append(make("b", "", `page ${id}`), state === "fine" ? "ok" : state);
+      row.append(page);
+    });
+    parts.push(make("p", "soft", title), pages.length ? row : make("p", "", "The file is empty."));
+  };
+  strip("Database pages after the crash", crash.crashed);
+  strip("After recovery", crash.recovered);
+  $("story").replaceChildren(...parts);
+}
+
+function showTree() {
+  const current = data.steps[+step.value];
+  const lines = script.value.split("\n");
+  $("step-name").replaceChildren(...current
+    ? [`after line ${current.line}: `, make("code", "", lines[current.line - 1].split("#")[0].trim())]
+    : ["The script is empty."]);
+  const tree = $("tree"), levels = [], boxes = new Map();
+  for (const node of current?.nodes ?? []) {
+    levels[node.level] ??= make("div", "level");
+    const box = make("div", node.changed ? "node changed" : "node");
+    const range = node.first === null ? "no keys" : `${node.first} – ${node.last}`;
+    const what = node.children ? `${node.len} children` : range;
+    const bar = make("div", "bar"), fill = make("i");
+    fill.style.width = `${node.len / 255 * 100}%`;
+    bar.append(fill);
+    box.append(make("b", "", `page ${node.id}`), make("div", "", what), bar);
+    box.title = `${node.len} of 255 entries`;
+    levels[node.level].append(box);
+    boxes.set(node.id, box);
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  tree.replaceChildren(svg, ...levels);
+  const origin = tree.getBoundingClientRect();
+  for (const node of current?.nodes ?? []) {
+    const from = boxes.get(node.id).getBoundingClientRect();
+    for (const child of node.children ?? []) {
+      const to = boxes.get(child).getBoundingClientRect();
+      const x1 = from.x + from.width / 2 - origin.x, y1 = from.bottom - origin.y;
+      const x2 = to.x + to.width / 2 - origin.x, y2 = to.y - origin.y, middle = (y1 + y2) / 2;
+      const line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      line.setAttribute("d", `M${x1} ${y1}C${x1} ${middle} ${x2} ${middle} ${x2} ${y2}`);
+      svg.append(line);
+    }
+  }
+}
+
+script.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(run, 400); });
+$("rules").addEventListener("change", run);
+step.addEventListener("input", showTree);
+addEventListener("resize", () => data && showTree());
+$("grid").addEventListener("click", event => {
+  const at = event.target.dataset.at;
+  if (at) look(...at.split(",").map(Number));
+});
+$("grid").addEventListener("keydown", event => {
+  const move = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[event.key];
+  if (!move || !picked) return;
+  event.preventDefault();
+  const column = picked[0] + move[0], row = picked[1] + move[1];
+  if (data.grid[column]?.[row] !== undefined) look(column, row, true);
+});
+
+script.value = EXAMPLE;
+run();
+</script>
+</body>
+</html>

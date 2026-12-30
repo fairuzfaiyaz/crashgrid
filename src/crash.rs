@@ -336,7 +336,13 @@ impl Recording {
     fn compare(&self, database: &[u8], allowed: &RangeInclusive<usize>) -> Vec<PageState> {
         let before = &self.commits[*allowed.start()].database;
         let after = &self.commits[*allowed.end()].database;
-        let count = database.len().max(before.len()).div_ceil(PAGE_SIZE);
+        // Pages of the new commit are only missing if some of it is there.
+        let has_new = (0..after.len().div_ceil(PAGE_SIZE)).any(|id| {
+            let page = page_at(database, id);
+            page.is_some() && page == page_at(after, id) && page != page_at(before, id)
+        });
+        let expected = if has_new { after } else { before };
+        let count = database.len().max(expected.len()).div_ceil(PAGE_SIZE);
         (0..count)
             .map(|id| {
                 let page = page_at(database, id);
@@ -344,7 +350,6 @@ impl Recording {
                 let is_new = page == page_at(after, id);
                 match page {
                     _ if is_old && is_new => PageState::Fine,
-                    None if is_old => PageState::Fine,
                     None => PageState::Missing,
                     Some(_) if is_old => PageState::Old,
                     Some(_) if is_new => PageState::New,

@@ -13,6 +13,7 @@
 //! - [`script`]: commands to run against the database, as text.
 //! - [`crash`]: tests a script at every moment the power could fail.
 //! - [`rules`]: safety rules that can be switched off to see what breaks.
+//! - [`window`]: shows all of this in a browser.
 
 pub mod checksum;
 pub mod crash;
@@ -25,3 +26,4 @@ pub mod rules;
 pub mod script;
 pub mod sim;
 pub mod tree;
+pub mod window;
