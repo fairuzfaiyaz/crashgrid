@@ -218,7 +218,11 @@ fn inspect(request: &Request) -> Result<String, String> {
         (0, true) => {
             "Commit 1 was under way, so it should be there completely or not at all.".to_string()
         }
-        (n, false) => format!("{} had finished, so all of it should be there.", commits(n)),
+        (1, false) => "Commit 1 had finished, so all of it should be there.".to_string(),
+        (n, false) => format!(
+            "{} had finished, so all of them should be there.",
+            commits(n)
+        ),
         (n, true) => format!(
             "{} had finished. Commit {} was under way, so it should be there completely \
              or not at all.",
@@ -264,6 +268,7 @@ fn inspect(request: &Request) -> Result<String, String> {
 fn commits(count: usize) -> String {
     match count {
         1 => "Commit 1".into(),
+        2 => "Commits 1 and 2".into(),
         n => format!("Commits 1 to {n}"),
     }
 }
@@ -271,7 +276,7 @@ fn commits(count: usize) -> String {
 fn are(count: usize) -> String {
     match count {
         1 => "Commit 1 is".into(),
-        n => format!("Commits 1 to {n} are"),
+        n => format!("{} are", commits(n)),
     }
 }
 
