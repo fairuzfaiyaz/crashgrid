@@ -48,5 +48,5 @@ A disk that claims to have synced when it has not, or damage to a page long afte
 ## Break it on purpose
 
 1. In `commit`, move `self.log.write(...)` after `apply(...)`. Which test fails, and what does its message mean?
-2. In `Log::read`, ignore the final checksum and always return the pages. Which test fails?
-3. Remove `self.disk.sync()` from `Log::write`. All tests still pass. Why? This is the gap that step 4 closes.
+2. In `Log::read`, ignore the final checksum and always return the pages. Which tests fail?
+3. In `commit`, remove `self.log.sync()`. The [crash tester](04-crash-tester.md) notices, because its pretend disk can lose writes that were not synced.

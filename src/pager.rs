@@ -18,6 +18,7 @@ use std::{fmt, io};
 use crate::disk::Disk;
 use crate::log::Log;
 use crate::page::{PAGE_SIZE, Page};
+use crate::rules::Rules;
 
 const MAGIC: &[u8; 8] = b"CRSHGRID";
 const VERSION: u32 = 2;
@@ -39,6 +40,8 @@ pub enum Error {
     NoSuchPage(PageId),
     /// The page is intact but does not hold a tree node.
     NotANode(PageId),
+    /// Following the tree leads back to pages already seen.
+    Loop,
 }
 
 impl fmt::Display for Error {
@@ -54,6 +57,7 @@ impl fmt::Display for Error {
             Self::CorruptPage(id) => write!(f, "page {id} is corrupt"),
             Self::NoSuchPage(id) => write!(f, "page {id} does not exist"),
             Self::NotANode(id) => write!(f, "page {id} is not a tree node"),
+            Self::Loop => write!(f, "the tree loops back on itself"),
         }
     }
 }
@@ -75,17 +79,24 @@ pub struct Pager<D: Disk> {
     changed: BTreeMap<PageId, Page>,
     /// Includes the header and pages that are not committed yet.
     page_count: u64,
+    rules: Rules,
 }
 
 impl<D: Disk> Pager<D> {
     /// Opens the database on `disk`, first finishing any commit left in `log`.
     /// An empty disk becomes a new database at the first commit.
     pub fn open(disk: D, log: D) -> Result<Self> {
+        Self::open_with_rules(disk, log, Rules::default())
+    }
+
+    /// Like [`Pager::open`], but can switch safety rules off for crash tests.
+    pub fn open_with_rules(disk: D, log: D, rules: Rules) -> Result<Self> {
         let mut pager = Self {
             disk,
             log: Log::new(log),
             changed: BTreeMap::new(),
             page_count: 0,
+            rules,
         };
         pager.recover()?;
         match pager.disk.size()? {
@@ -134,8 +145,13 @@ impl<D: Disk> Pager<D> {
         if self.changed.is_empty() {
             return Ok(());
         }
-        self.log.write(&self.changed)?;
-        apply(&self.changed, &mut self.disk)?;
+        if self.rules.write_log {
+            self.log.write(&self.changed)?;
+            if self.rules.sync_log {
+                self.log.sync()?;
+            }
+        }
+        apply(&self.changed, &mut self.disk, self.rules)?;
         self.log.clear()?;
         self.changed.clear();
         Ok(())
@@ -146,18 +162,23 @@ impl<D: Disk> Pager<D> {
         1..self.page_count
     }
 
+    /// Numbers of the pages changed since the last commit.
+    pub fn changed_ids(&self) -> impl Iterator<Item = PageId> {
+        self.changed.keys().copied()
+    }
+
     /// Gives back the disk and the log. Uncommitted changes are lost.
     pub fn into_disks(self) -> (D, D) {
         (self.disk, self.log.into_disk())
     }
 
     fn recover(&mut self) -> Result<()> {
-        if let Some(pages) = self.log.read()? {
+        if let Some(pages) = self.log.read(self.rules.check_log)? {
             // The commit that creates a database always includes its header.
             if self.disk.size()? == 0 && !pages.contains_key(&HEADER) {
                 return Err(Error::StrayLog);
             }
-            apply(&pages, &mut self.disk)?;
+            apply(&pages, &mut self.disk, self.rules)?;
         }
         Ok(self.log.clear()?)
     }
@@ -202,9 +223,12 @@ fn new_header() -> Page {
 
 /// Writes `pages` to their places and syncs. Doing it twice changes nothing,
 /// so a crash in the middle is repaired by starting again.
-fn apply(pages: &BTreeMap<PageId, Page>, disk: &mut impl Disk) -> io::Result<()> {
+fn apply(pages: &BTreeMap<PageId, Page>, disk: &mut impl Disk, rules: Rules) -> io::Result<()> {
     for (id, page) in pages {
-        disk.write_at(id * PAGE_SIZE as u64, &page.to_bytes())?;
+        disk.write_at(id.saturating_mul(PAGE_SIZE as u64), &page.to_bytes())?;
     }
-    disk.sync()
+    if rules.sync_database {
+        disk.sync()?;
+    }
+    Ok(())
 }

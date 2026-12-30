@@ -30,7 +30,7 @@ impl<D: Disk> Log<D> {
         Self { disk }
     }
 
-    /// Writes `pages` as one commit. Once this returns, the commit is durable.
+    /// Writes `pages` as one commit. It counts once [`Log::sync`] returns.
     pub fn write(&mut self, pages: &BTreeMap<PageId, Page>) -> io::Result<()> {
         let mut crc = Crc32::default();
         let mut offset = 0;
@@ -53,12 +53,17 @@ impl<D: Disk> Log<D> {
             append(&record)?;
         }
 
-        self.disk.write_at(offset, &crc.finish().to_le_bytes())?;
+        self.disk.write_at(offset, &crc.finish().to_le_bytes())
+    }
+
+    pub fn sync(&mut self) -> io::Result<()> {
         self.disk.sync()
     }
 
     /// Returns the pages of a complete commit, or `None` if there is none.
-    pub fn read(&mut self) -> io::Result<Option<BTreeMap<PageId, Page>>> {
+    ///
+    /// With `check` off, checksums are ignored and a broken log is believed.
+    pub fn read(&mut self, check: bool) -> io::Result<Option<BTreeMap<PageId, Page>>> {
         let size = self.disk.size()?;
         if size < HEADER_SIZE + CHECKSUM_SIZE {
             return Ok(None);
@@ -82,16 +87,19 @@ impl<D: Disk> Log<D> {
             crc.update(&record);
             let (id, page) = record.split_at(8);
             let id = u64::from_le_bytes(id.try_into().expect("8 bytes"));
-            match Page::from_bytes(page.try_into().expect("one page")) {
+            let page = page.try_into().expect("one page");
+            match Page::from_bytes(page) {
                 Some(page) => pages.insert(id, page),
-                None => return Ok(None),
+                None if check => return Ok(None),
+                None => pages.insert(id, Page::from_bytes_unchecked(page)),
             };
         }
 
         let mut stored = [0; CHECKSUM_SIZE as usize];
         self.disk
             .read_at(HEADER_SIZE + count * RECORD_SIZE, &mut stored)?;
-        Ok((stored == crc.finish().to_le_bytes()).then_some(pages))
+        let complete = stored == crc.finish().to_le_bytes();
+        Ok((complete || !check).then_some(pages))
     }
 
     /// Empties the log.
@@ -99,7 +107,10 @@ impl<D: Disk> Log<D> {
     /// This needs no sync. If a crash brings the old log back, replaying it
     /// writes pages that are already in the database.
     pub fn clear(&mut self) -> io::Result<()> {
-        self.disk.resize(0)
+        if self.disk.size()? > 0 {
+            self.disk.resize(0)?;
+        }
+        Ok(())
     }
 
     pub fn into_disk(self) -> D {
@@ -122,7 +133,7 @@ mod tests {
     }
 
     fn read(bytes: Vec<u8>) -> Option<BTreeMap<PageId, Page>> {
-        Log::new(MemDisk { bytes }).read().unwrap()
+        Log::new(MemDisk { bytes }).read(true).unwrap()
     }
 
     #[test]

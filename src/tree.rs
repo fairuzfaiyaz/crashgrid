@@ -10,6 +10,7 @@
 use crate::disk::Disk;
 use crate::node::{Kind, Node};
 use crate::pager::{Error, PageId, Pager, Result};
+use crate::rules::Rules;
 
 const ROOT: PageId = 1;
 
@@ -21,7 +22,12 @@ impl<D: Disk> Tree<D> {
     /// Opens the tree on `disk`, creating an empty one on an empty disk.
     /// `log` keeps each commit safe while it is being written.
     pub fn open(disk: D, log: D) -> Result<Self> {
-        let mut pager = Pager::open(disk, log)?;
+        Self::open_with_rules(disk, log, Rules::default())
+    }
+
+    /// Like [`Tree::open`], but can switch safety rules off for crash tests.
+    pub fn open_with_rules(disk: D, log: D, rules: Rules) -> Result<Self> {
+        let mut pager = Pager::open_with_rules(disk, log, rules)?;
         if pager.page_ids().is_empty() {
             pager.append(Node::new(Kind::Leaf).page());
         }
@@ -55,20 +61,35 @@ impl<D: Disk> Tree<D> {
 
     /// Calls `visit` with every key and value, in key order.
     pub fn scan(&mut self, mut visit: impl FnMut(u64, u64)) -> Result<()> {
+        self.walk(|_, _, node| {
+            if node.kind() == Kind::Leaf {
+                node.entries().for_each(|(key, value)| visit(key, value));
+            }
+        })
+    }
+
+    /// Calls `visit` with the page number, level and contents of every node.
+    /// The root is on level 0. Parents come before their children.
+    pub fn walk(&mut self, mut visit: impl FnMut(PageId, usize, &Node)) -> Result<()> {
+        let mut unvisited = self.pager.page_ids().count();
         // Pages still to visit. The next one is at the end.
-        let mut waiting = vec![ROOT];
-        while let Some(id) = waiting.pop() {
+        let mut waiting = vec![(ROOT, 0)];
+        while let Some((id, level)) = waiting.pop() {
+            unvisited = unvisited.checked_sub(1).ok_or(Error::Loop)?;
             let node = self.load(id)?;
-            match node.kind() {
-                Kind::Leaf => node.entries().for_each(|(key, value)| visit(key, value)),
-                Kind::Inner => {
-                    let first = waiting.len();
-                    waiting.extend(node.entries().map(|(_, child)| child));
-                    waiting[first..].reverse();
-                }
+            visit(id, level, &node);
+            if node.kind() == Kind::Inner {
+                let first = waiting.len();
+                waiting.extend(node.entries().map(|(_, child)| (child, level + 1)));
+                waiting[first..].reverse();
             }
         }
         Ok(())
+    }
+
+    /// Numbers of the pages changed since the last commit.
+    pub fn changed_ids(&self) -> impl Iterator<Item = PageId> {
+        self.pager.changed_ids()
     }
 
     /// Number of levels. A tree that is a single leaf has height 1.

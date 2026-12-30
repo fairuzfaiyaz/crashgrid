@@ -41,15 +41,20 @@ impl Page {
         bytes
     }
 
+    /// Skips the checksum. Only for showing what goes wrong without it.
+    pub fn from_bytes_unchecked(bytes: &[u8; PAGE_SIZE]) -> Self {
+        let mut page = Self::default();
+        page.payload.copy_from_slice(&bytes[CHECKSUM_SIZE..]);
+        page
+    }
+
     /// Returns `None` if the checksum does not match, meaning the page is damaged.
     pub fn from_bytes(bytes: &[u8; PAGE_SIZE]) -> Option<Self> {
         let (stored, payload) = bytes.split_at(CHECKSUM_SIZE);
         if stored != crc32(payload).to_le_bytes() {
             return None;
         }
-        let mut page = Self::default();
-        page.payload.copy_from_slice(payload);
-        Some(page)
+        Some(Self::from_bytes_unchecked(bytes))
     }
 }
 

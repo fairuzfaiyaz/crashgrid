@@ -2,14 +2,22 @@
 
 use std::process::ExitCode;
 
+use crashgrid::crash::{Failure, Recording, Verdict};
 use crashgrid::disk::FileDisk;
+use crashgrid::rules::Rules;
+use crashgrid::script;
+use crashgrid::sim::{Change, File, Outcome};
 use crashgrid::tree::Tree;
 
 const USAGE: &str = "usage:
   crashgrid put <file> <key> <value>
   crashgrid get <file> <key>
   crashgrid list <file>
-  crashgrid fill <file> <count>    store keys 1 to <count>";
+  crashgrid fill <file> <count>    store keys 1 to <count>
+  crashgrid crash [<script>] [--without <rule>]...
+      Tests a script with the power failing at every moment. Uses a built-in
+      script if none is given. Rules: write-log, sync-log, check-log,
+      sync-database";
 
 type AnyError = Box<dyn std::error::Error>;
 
@@ -50,7 +58,67 @@ fn run(args: &[&str]) -> Result<(), AnyError> {
         ["list", path] => {
             open_existing(path)?.scan(|key, value| println!("{key} = {value}"))?;
         }
+        ["crash", options @ ..] => return crash(options),
         _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}
+
+fn crash(mut options: &[&str]) -> Result<(), AnyError> {
+    let mut text = script::EXAMPLE.to_string();
+    let mut rules = Rules::default();
+    if let [path, rest @ ..] = options
+        && !path.starts_with("--")
+    {
+        text = std::fs::read_to_string(path).map_err(|e| format!("cannot read {path}: {e}"))?;
+        options = rest;
+    }
+    while let ["--without", rule, rest @ ..] = options {
+        if !rules.switch_off(rule) {
+            let known = Rules::NAMES.join(", ");
+            return Err(format!("no rule is called {rule}; there are {known}").into());
+        }
+        options = rest;
+    }
+    if !options.is_empty() {
+        return Err(USAGE.into());
+    }
+
+    let recording = Recording::new(&script::parse(&text)?, rules, |_, _| Ok(()))?;
+    let grid = recording.test_all();
+    println!("Each column is a moment, each row is what reached the disk.");
+    println!("L log write, D database write, S sync, C log emptied\n");
+
+    let events = recording.events.iter().map(|event| match event.change {
+        Change::Sync => 'S',
+        Change::Resize(_) => 'C',
+        Change::Write { .. } if event.file == File::Log => 'L',
+        Change::Write { .. } => 'D',
+    });
+    println!("{:>14} {}", "", events.collect::<String>());
+    for (row, outcome) in Outcome::ALL.iter().enumerate() {
+        let squares = grid.iter().map(|column| match column[row] {
+            Verdict::Survived(_) => '.',
+            Verdict::Failed(_) => 'X',
+        });
+        println!("{:>14} {}", outcome.name(), squares.collect::<String>());
+    }
+
+    let failures: Vec<&Failure> = grid
+        .iter()
+        .flatten()
+        .filter_map(|verdict| match verdict {
+            Verdict::Failed(failure) => Some(failure),
+            Verdict::Survived(_) => None,
+        })
+        .collect();
+    let total = grid.len() * Outcome::ALL.len();
+    match failures.first() {
+        None => println!("\nAll {total} crashes survived."),
+        Some(first) => {
+            println!("\nFirst failure: {}", first.problem);
+            return Err(format!("{} of {total} crashes lost data", failures.len()).into());
+        }
     }
     Ok(())
 }

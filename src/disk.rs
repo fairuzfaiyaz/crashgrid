@@ -1,5 +1,5 @@
 //! Raw storage. Everything above this file reaches storage through [`Disk`],
-//! so a later "loses power" disk can replace the real one without other changes.
+//! so the crash tester can swap in a pretend disk without other changes.
 
 use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -101,7 +101,7 @@ impl Disk for FileDisk {
 }
 
 /// A disk held in memory, for fast tests.
-#[derive(Default, Clone)]
+#[derive(Default, Clone, PartialEq, Eq)]
 pub struct MemDisk {
     pub bytes: Vec<u8>,
 }

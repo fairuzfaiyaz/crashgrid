@@ -1,95 +1,94 @@
-//! Stops the database in the middle of its work and checks what is left.
+//! Checks what is left after the database is stopped in the middle of its work.
 
-use std::cell::{Cell, RefCell};
-use std::io;
-use std::ops::Range;
 use std::path::Path;
 use std::process::{Command, Stdio};
-use std::rc::Rc;
 use std::time::Duration;
 
-use crashgrid::disk::{Disk, FileDisk, MemDisk};
+use crashgrid::crash::{Recording, Verdict};
+use crashgrid::disk::{FileDisk, MemDisk};
+use crashgrid::log::Log;
+use crashgrid::page::Page;
 use crashgrid::pager::{Error, Pager};
+use crashgrid::rules::Rules;
+use crashgrid::script;
+use crashgrid::sim::Outcome;
 use crashgrid::tree::Tree;
 
-/// A disk that stops working after a number of changes. The change that hits
-/// the limit is only half done. The database and its log share one limit.
-///
-/// Changes before the limit are kept in order, synced or not. Losing or
-/// reordering unsynced changes is left for step 4.
-struct FailingDisk {
-    /// Shared, so the test can look at it after the database has failed.
-    disk: Rc<RefCell<MemDisk>>,
-    changes_left: Rc<Cell<usize>>,
+fn test_script(text: &str, rules: Rules) -> Vec<Vec<Verdict>> {
+    let script = script::parse(text).unwrap();
+    let recording = Recording::new(&script, rules, |_, _| Ok(())).unwrap();
+    recording.test_all()
 }
 
-impl FailingDisk {
-    /// Counts one change. Returns whether it may be done in full.
-    fn spend(&self) -> io::Result<bool> {
-        match self.changes_left.get() {
-            0 => Err(io::Error::other("the power is off")),
-            left => {
-                self.changes_left.set(left - 1);
-                Ok(left > 1)
+fn count_failures(grid: &[Vec<Verdict>]) -> usize {
+    let verdicts = grid.iter().flatten();
+    verdicts
+        .filter(|verdict| matches!(verdict, Verdict::Failed(_)))
+        .count()
+}
+
+#[test]
+fn no_crash_loses_data() {
+    let scripts = [
+        script::EXAMPLE,
+        "commit",
+        "put 1 1\ncommit\nput 1 2\ncommit\nput 1 3\ncommit",
+        // A large commit followed by a small one leaves an old log tail behind.
+        "fill 1 2000\ncommit\nput 5 6\ncommit\nput 1999 0\ncommit\nfill 1 9",
+    ];
+    for text in scripts {
+        let grid = test_script(text, Rules::default());
+        assert!(!grid.is_empty());
+        for (event, column) in grid.iter().enumerate() {
+            for (verdict, outcome) in column.iter().zip(Outcome::ALL) {
+                assert!(
+                    matches!(verdict, Verdict::Survived(_)),
+                    "{text:?}, event {event}, {outcome:?}: {verdict:?}"
+                );
             }
         }
     }
 }
 
-impl Disk for FailingDisk {
-    fn read_at(&mut self, offset: u64, buf: &mut [u8]) -> io::Result<()> {
-        self.disk.borrow_mut().read_at(offset, buf)
-    }
-
-    fn write_at(&mut self, offset: u64, data: &[u8]) -> io::Result<()> {
-        if self.spend()? {
-            self.disk.borrow_mut().write_at(offset, data)
-        } else {
-            let half = &data[..data.len() / 2];
-            self.disk.borrow_mut().write_at(offset, half)?;
-            Err(io::Error::other("the power went out"))
-        }
-    }
-
-    fn sync(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-
-    fn resize(&mut self, size: u64) -> io::Result<()> {
-        if self.spend()? {
-            self.disk.borrow_mut().resize(size)
-        } else {
-            Err(io::Error::other("the power went out"))
-        }
-    }
-
-    fn size(&self) -> io::Result<u64> {
-        self.disk.borrow().size()
+#[test]
+fn every_safety_rule_is_needed() {
+    for name in Rules::NAMES {
+        let mut rules = Rules::default();
+        assert!(rules.switch_off(name));
+        let failures = count_failures(&test_script(script::EXAMPLE, rules));
+        assert!(failures > 0, "nothing broke without {name}");
     }
 }
 
-/// Opens the database, puts `keys` and commits, but loses power after `limit`
-/// changes. Returns whether it finished, and what is left on disk.
-fn run_until_power_loss(
-    (disk, log): (MemDisk, MemDisk),
-    keys: Range<u64>,
-    limit: usize,
-) -> (bool, (MemDisk, MemDisk)) {
-    let changes_left = Rc::new(Cell::new(limit));
-    let (disk, log) = (Rc::new(RefCell::new(disk)), Rc::new(RefCell::new(log)));
-    let failing = |disk: &Rc<RefCell<MemDisk>>| FailingDisk {
-        disk: Rc::clone(disk),
-        changes_left: Rc::clone(&changes_left),
-    };
-    let work = || {
-        let mut tree = Tree::open(failing(&disk), failing(&log))?;
-        for key in keys {
-            tree.put(key, key)?;
+#[test]
+fn a_commit_counts_from_the_moment_its_log_is_synced() {
+    let grid = test_script("put 1 1\ncommit", Rules::default());
+    // With nothing unsynced arriving, the only thing that matters is the sync.
+    let survivors: Vec<&Verdict> = grid.iter().map(|column| &column[1]).collect();
+    let sync = survivors
+        .iter()
+        .position(|verdict| **verdict == Verdict::Survived(1))
+        .unwrap();
+    // Four writes (header, two pages, checksum), then the sync.
+    assert_eq!(sync, 4);
+    assert!(
+        survivors[sync..]
+            .iter()
+            .all(|v| **v == Verdict::Survived(1))
+    );
+}
+
+#[test]
+fn inspecting_a_square_agrees_with_the_grid() {
+    let mut rules = Rules::default();
+    rules.switch_off("sync-log");
+    let script = script::parse(script::EXAMPLE).unwrap();
+    let recording = Recording::new(&script, rules, |_, _| Ok(())).unwrap();
+    for (event, column) in recording.test_all().iter().enumerate() {
+        for (verdict, outcome) in column.iter().zip(Outcome::ALL) {
+            assert_eq!(recording.inspect(event, outcome).verdict, *verdict);
         }
-        tree.commit()
-    };
-    let finished = work().is_ok();
-    (finished, (disk.take(), log.take()))
+    }
 }
 
 /// Opens the database normally and returns its keys.
@@ -98,53 +97,6 @@ fn keys_in((disk, log): (MemDisk, MemDisk)) -> Vec<u64> {
     let mut tree = Tree::open(disk, log).unwrap();
     tree.scan(|key, _| keys.push(key)).unwrap();
     keys
-}
-
-/// Commits `new` on top of `old` keys, losing power after every possible number
-/// of changes. Then does the same to the recovery itself.
-fn check_every_power_loss(old: u64, new: u64) {
-    let start = match old {
-        0 => (MemDisk::default(), MemDisk::default()),
-        _ => run_until_power_loss(Default::default(), 0..old, usize::MAX).1,
-    };
-    let before: Vec<u64> = (0..old).collect();
-    let after: Vec<u64> = (0..new).collect();
-    let (mut kept_old, mut kept_new) = (0, 0);
-
-    for limit in 0.. {
-        let (finished, left) = run_until_power_loss(start.clone(), old..new, limit);
-        let keys = keys_in(left.clone());
-        if keys == before {
-            kept_old += 1;
-        } else {
-            assert!(keys == after, "limit {limit} left part of a commit");
-            kept_new += 1;
-        }
-        if finished {
-            assert!(keys == after, "a finished commit was lost");
-            break;
-        }
-
-        for second_limit in 0.. {
-            // An empty range of keys: this only opens the database.
-            let (opened, left) = run_until_power_loss(left.clone(), 0..0, second_limit);
-            assert!(keys_in(left) == keys, "limits {limit}, {second_limit}");
-            if opened {
-                break;
-            }
-        }
-    }
-    assert!(kept_old > 1 && kept_new > 1, "both outcomes should happen");
-}
-
-#[test]
-fn power_loss_while_creating_a_database() {
-    check_every_power_loss(0, 10);
-}
-
-#[test]
-fn power_loss_during_a_commit_that_splits_pages() {
-    check_every_power_loss(1_000, 3_000);
 }
 
 #[test]
@@ -159,17 +111,9 @@ fn changes_without_a_commit_are_dropped() {
 
 #[test]
 fn a_log_without_its_database_is_refused() {
-    let created = run_until_power_loss(Default::default(), 0..1, usize::MAX).1;
-    // Of all the moments to stop, find one that leaves a complete log.
-    let hot_log = (0..)
-        .map(|limit| run_until_power_loss(created.clone(), 1..2, limit).1.1)
-        .find(|log| {
-            crashgrid::log::Log::new(log.clone())
-                .read()
-                .unwrap()
-                .is_some()
-        })
-        .unwrap();
+    let mut log = Log::new(MemDisk::default());
+    log.write(&[(1, Page::default())].into()).unwrap();
+    let hot_log = log.into_disk();
     let result = Pager::open(MemDisk::default(), hot_log);
     assert!(matches!(result, Err(Error::StrayLog)));
 }
