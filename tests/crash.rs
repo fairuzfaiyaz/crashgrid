@@ -34,7 +34,7 @@ fn no_crash_loses_data() {
         "commit",
         "put 1 1\ncommit\nput 1 2\ncommit\nput 1 3\ncommit",
         // A large commit followed by a small one leaves an old log tail behind.
-        "fill 1 2000\ncommit\nput 5 6\ncommit\nput 1999 0\ncommit\nfill 1 9",
+        "fill 1 1500\ncommit\nput 5 6\ncommit\nput 1499 0\ncommit\nfill 1 9",
     ];
     for text in scripts {
         let grid = test_script(text, Rules::default());

@@ -7,6 +7,7 @@
 
 use std::fmt;
 use std::ops::RangeInclusive;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
 
 use crate::log::Log;
@@ -161,16 +162,27 @@ impl Recording {
     /// Tests every moment with every outcome. `grid[e][o]` is a power failure
     /// after event `e` with outcome `Outcome::ALL[o]`.
     pub fn test_all(&self) -> Vec<Vec<Verdict>> {
-        let mut grid = vec![Vec::new(); self.events.len()];
         let workers = thread::available_parallelism().map_or(1, usize::from);
-        let share = grid.len().div_ceil(workers).max(1);
+        // Some moments take much longer than others, so workers take the next
+        // one whenever they are free.
+        let next = AtomicUsize::new(0);
+        let work = || {
+            let mut done = Vec::new();
+            loop {
+                let event = next.fetch_add(1, Ordering::Relaxed);
+                if event >= self.events.len() {
+                    return done;
+                }
+                done.push((event, self.test_moment(event)));
+            }
+        };
+        let mut grid = vec![Vec::new(); self.events.len()];
         thread::scope(|scope| {
-            for (worker, columns) in grid.chunks_mut(share).enumerate() {
-                scope.spawn(move || {
-                    for (index, column) in columns.iter_mut().enumerate() {
-                        *column = self.test_moment(worker * share + index);
-                    }
-                });
+            let handles: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+            for handle in handles {
+                for (event, verdicts) in handle.join().expect("a test does not panic") {
+                    grid[event] = verdicts;
+                }
             }
         });
         grid

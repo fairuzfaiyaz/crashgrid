@@ -14,7 +14,7 @@ use crate::tree::Tree;
 
 /// Limits that keep a full crash test fast enough to wait for.
 const MAX_COMMANDS: usize = 60;
-const MAX_PUTS: u64 = 5_000;
+const MAX_PUTS: u64 = 2_000;
 
 /// Creates a database, makes its tree split, then changes every value.
 pub const EXAMPLE: &str = "\
